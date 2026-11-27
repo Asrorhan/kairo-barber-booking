@@ -1,0 +1,238 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AppointmentStatus {
+  confirmed
+  completed
+  cancelled
+  no_show
+}
+
+enum BookingSource {
+  telegram
+  manual
+  out_of_hours_approved
+}
+
+enum ExceptionType {
+  day_off
+  custom_hours
+  blocked_period
+  extra_hours
+}
+
+enum OutOfHoursStatus {
+  pending
+  approved
+  declined
+  expired
+}
+
+enum ReminderStatus {
+  pending
+  sent
+  cancelled
+  failed
+}
+
+enum SessionMode {
+  ai
+  button_fallback
+}
+
+model Barber {
+  id                    String   @id @default(uuid()) @db.Uuid
+  email                 String   @unique
+  passwordHash          String   @map("password_hash")
+  adminTelegramId       BigInt   @unique @map("admin_telegram_id")
+  businessName          String   @map("business_name")
+  timezone              String   @default("Europe/Riga")
+  maxBookingDays        Int      @default(7) @map("max_booking_days")
+  minLeadMinutes        Int      @default(20) @map("min_lead_minutes")
+  latitude              Float?
+  longitude             Float?
+  addressHint           String?  @map("address_hint")
+  floorInfo             String?  @map("floor_info")
+  doorCode              String?  @map("door_code")
+  doorCodeUnlockMinutes Int      @default(10) @map("door_code_unlock_minutes")
+  reminderMinutesBefore Int      @default(120) @map("reminder_minutes_before")
+  aiEnabled             Boolean  @default(true) @map("ai_enabled")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  customers           Customer[]
+  services            Service[]
+  workingHours        WorkingHour[]
+  scheduleExceptions  ScheduleException[]
+  appointments        Appointment[]
+  outOfHoursRequests  OutOfHoursRequest[]
+  conversationSession ConversationSession[]
+  reminderJobs        ReminderJob[]
+
+  @@map("barbers")
+}
+
+model Customer {
+  id                String   @id @default(uuid()) @db.Uuid
+  barberId          String   @map("barber_id") @db.Uuid
+  telegramUserId    BigInt?  @map("telegram_user_id")
+  telegramUsername  String?  @map("telegram_username")
+  displayName       String   @map("display_name")
+  preferredLanguage String   @default("en") @map("preferred_language")
+  notes             String?
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  barber             Barber              @relation(fields: [barberId], references: [id], onDelete: Cascade)
+  appointments       Appointment[]
+  outOfHoursRequests OutOfHoursRequest[]
+  reminderJobs       ReminderJob[]
+
+  @@unique([barberId, telegramUserId])
+  @@map("customers")
+}
+
+model Service {
+  id              String   @id @default(uuid()) @db.Uuid
+  barberId        String   @map("barber_id") @db.Uuid
+  nameEn          String   @map("name_en")
+  nameRu          String   @map("name_ru")
+  nameUz          String   @map("name_uz")
+  durationMinutes Int      @map("duration_minutes")
+  price           Decimal  @db.Decimal(10, 2)
+  currency        String   @default("EUR")
+  isActive        Boolean  @default(true) @map("is_active")
+  sortOrder       Int      @default(0) @map("sort_order")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  barber              Barber               @relation(fields: [barberId], references: [id], onDelete: Cascade)
+  appointmentServices AppointmentService[]
+
+  @@map("services")
+}
+
+model WorkingHour {
+  id        String  @id @default(uuid()) @db.Uuid
+  barberId  String  @map("barber_id") @db.Uuid
+  dayOfWeek Int     @map("day_of_week") // 0 = Yakshanba ... 6 = Shanba
+  startTime String  @map("start_time")  // "10:00"
+  endTime   String  @map("end_time")    // "22:00"
+  isWorking Boolean @default(true) @map("is_working")
+
+  barber Barber @relation(fields: [barberId], references: [id], onDelete: Cascade)
+
+  @@unique([barberId, dayOfWeek])
+  @@map("working_hours")
+}
+
+model ScheduleException {
+  id            String        @id @default(uuid()) @db.Uuid
+  barberId      String        @map("barber_id") @db.Uuid
+  exceptionDate String        @map("exception_date") // "YYYY-MM-DD"
+  type          ExceptionType
+  startTime     String?       @map("start_time")     // "HH:mm"
+  endTime       String?       @map("end_time")       // "HH:mm"
+  reason        String?
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  barber Barber @relation(fields: [barberId], references: [id], onDelete: Cascade)
+
+  @@index([barberId, exceptionDate])
+  @@map("schedule_exceptions")
+}
+
+model Appointment {
+  id                   String            @id @default(uuid()) @db.Uuid
+  barberId             String            @map("barber_id") @db.Uuid
+  customerId           String            @map("customer_id") @db.Uuid
+  startTime            DateTime          @map("start_time") @db.Timestamptz
+  endTime              DateTime          @map("end_time") @db.Timestamptz
+  totalDurationMinutes Int               @map("total_duration_minutes")
+  totalPrice           Decimal           @map("total_price") @db.Decimal(10, 2)
+  status               AppointmentStatus @default(confirmed)
+  source               BookingSource
+  notes                String?
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  barber              Barber               @relation(fields: [barberId], references: [id], onDelete: Cascade)
+  customer            Customer             @relation(fields: [customerId], references: [id])
+  appointmentServices AppointmentService[]
+  reminderJob         ReminderJob?
+
+  @@index([barberId, startTime, endTime])
+  @@map("appointments")
+}
+
+model AppointmentService {
+  id                      String  @id @default(uuid()) @db.Uuid
+  appointmentId           String  @map("appointment_id") @db.Uuid
+  serviceId               String  @map("service_id") @db.Uuid
+  serviceNameSnapshot     String  @map("service_name_snapshot")
+  durationMinutesSnapshot Int     @map("duration_minutes_snapshot")
+  priceSnapshot           Decimal @map("price_snapshot") @db.Decimal(10, 2)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service     Service     @relation(fields: [serviceId], references: [id])
+
+  @@map("appointment_services")
+}
+
+model OutOfHoursRequest {
+  id                 String           @id @default(uuid()) @db.Uuid
+  barberId           String           @map("barber_id") @db.Uuid
+  customerId         String           @map("customer_id") @db.Uuid
+  requestedStartTime DateTime         @map("requested_start_time") @db.Timestamptz
+  requestedEndTime   DateTime         @map("requested_end_time") @db.Timestamptz
+  serviceIds         String[]         @map("service_ids") @db.Uuid
+  status             OutOfHoursStatus @default(pending)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  barber   Barber   @relation(fields: [barberId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id])
+
+  @@map("out_of_hours_requests")
+}
+
+model ConversationSession {
+  id             String      @id @default(uuid()) @db.Uuid
+  barberId       String      @map("barber_id") @db.Uuid
+  telegramUserId BigInt      @map("telegram_user_id")
+  language       String      @default("en")
+  mode           SessionMode @default(ai)
+  draftState     Json        @default("{}") @map("draft_state")
+  recentMessages Json        @default("[]") @map("recent_messages")
+  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+
+  barber Barber @relation(fields: [barberId], references: [id], onDelete: Cascade)
+
+  @@unique([barberId, telegramUserId])
+  @@map("conversation_sessions")
+}
+
+model ReminderJob {
+  id            String         @id @default(uuid()) @db.Uuid
+  appointmentId String         @unique @map("appointment_id") @db.Uuid
+  barberId      String         @map("barber_id") @db.Uuid
+  customerId    String         @map("customer_id") @db.Uuid
+  scheduledFor  DateTime       @map("scheduled_for") @db.Timestamptz
+  status        ReminderStatus @default(pending)
+  sentAt        DateTime?      @map("sent_at") @db.Timestamptz
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  barber      Barber      @relation(fields: [barberId], references: [id], onDelete: Cascade)
+  customer    Customer    @relation(fields: [customerId], references: [id])
+
+  @@index([status, scheduledFor])
+  @@map("reminder_jobs")
+}
+
+model ProcessedWebhookUpdate {
+  updateId    BigInt   @id @map("update_id")
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz
+
+  @@map("processed_webhook_updates")
+}
